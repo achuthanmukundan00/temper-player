@@ -30,11 +30,6 @@ struct Track: Identifiable, Codable, Equatable {
   var loudnessRange: Double?
   /// Which `Analysis.version` measured the track, or 0.
   var analysisVersion = 0
-
-  var displayTitle: String {
-    if let title, !title.isEmpty { return title }
-    return URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
-  }
 }
 
 struct Playlist: Identifiable, Codable {

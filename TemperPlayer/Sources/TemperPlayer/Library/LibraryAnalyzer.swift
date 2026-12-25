@@ -38,6 +38,7 @@ struct Analysis {
 /// Overview of a track for the seek bar.
 struct Waveform {
     static let count = 1200
+    let id = UUID()
     let columns: [tp_column]
 
     init(columns: [tp_column]) { self.columns = columns }
@@ -57,7 +58,7 @@ struct Waveform {
 final class LibraryAnalyzer: ObservableObject {
     @Published private(set) var remaining = 0
 
-    private static let logger = Logger(subsystem: "com.temperplayer", category: "analysis")
+    nonisolated private static let logger = Logger(subsystem: "com.temperplayer", category: "analysis")
     private let database: Database
     private let artwork: ArtworkStore
     private let directory: URL

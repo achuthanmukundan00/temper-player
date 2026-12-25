@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct ContentView: View {
-    @EnvironmentObject var audioManager: AudioManager
     @EnvironmentObject var library: Database
     @EnvironmentObject var playerState: PlayerState
     @EnvironmentObject var playback: PlaybackController
@@ -10,52 +9,27 @@ struct ContentView: View {
     @State private var isDropTargeted = false
     @Environment(\.uiScale) var uiScale
     @State private var activeMode: Mode = .files
-    @State private var hoveredTrackId: String?
     @State private var keyMonitor: Any?
     @State private var hasWorkspace = false
 
     var body: some View {
-        GeometryReader { geo in
-            let width = geo.size.width
-            let inspectorWidth = min(260 * uiScale, max(190 * uiScale, width * 0.24))
-
+        GeometryReader { geometry in
+            let width = geometry.size.width
             Group {
-                if width < 320 {
-                    SuperCompactPlayerView()
-                        .background(WindowActivationView())
-                } else if width < 580 {
-                    CompactPlayerView()
-                        .background(WindowActivationView())
-                } else if width < 800 {
-                    // Medium: no inspector, no visualizers
-                    HStack(spacing: 0) {
-                        GlyphSpine(activeMode: $activeMode)
-
-                        WorkspaceView(hoveredTrackId: $hoveredTrackId, activeMode: $activeMode, showVisualizers: false)
-                            .frame(maxWidth: .infinity)
-                            .layoutPriority(1)
-                    }
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        TransportBar()
-                            .frame(height: 34 * uiScale)
-                    }
-                    .background(WindowActivationView())
+                if width < 580 {
+                    CompactPlayerView(size: geometry.size)
                 } else {
-                    HStack(spacing: 0) {
-                        GlyphSpine(activeMode: $activeMode)
-
-                        WorkspaceView(hoveredTrackId: $hoveredTrackId, activeMode: $activeMode, showVisualizers: true)
-                            .frame(maxWidth: .infinity)
-                            .layoutPriority(1)
-
-                        InspectorView(hoveredTrackId: hoveredTrackId)
-                            .frame(width: inspectorWidth)
+                    VStack(spacing: 0) {
+                        HStack(spacing: 0) {
+                            Sidebar(activeMode: $activeMode, showsLabels: width >= 800)
+                            WorkspaceView(activeMode: $activeMode, availableHeight: geometry.size.height - 110 * uiScale)
+                            if width >= 940, activeMode != .analyze {
+                                InspectorView { activeMode = .tag }
+                                    .frame(width: min(270 * uiScale, width * 0.26))
+                            }
+                        }
+                        PlayerBar(width: width)
                     }
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        TransportBar()
-                            .frame(height: 34 * uiScale)
-                    }
-                    .background(WindowActivationView())
                 }
             }
             .onAppear { hasWorkspace = width >= 580 }
@@ -63,9 +37,7 @@ struct ContentView: View {
         }
         .background(Color.black)
         .onAppear {
-            ImportService.shared.setDatabase(library)
             installKeyMonitor()
-            NSApp.setActivationPolicy(.regular)
         }
         .onDisappear {
             if let keyMonitor {
@@ -97,16 +69,6 @@ struct ContentView: View {
             }
         } message: {
             Text("This removes the entries from playlists, the queue, and play history. Your original audio files are kept. This cannot be undone; you can import the files again.")
-        }
-        .onReceive(library.$tracks) { _ in
-            DispatchQueue.main.async { playback.reconcileLibraryTracks() }
-        }
-        .onReceive(audioManager.$currentTime) { t in
-            playerState.currentTime = t
-        }
-        .onReceive(audioManager.$isPlaying) { p in
-            playerState.isPlaying = p
-            if p { playerState.duration = audioManager.duration }
         }
     }
 
@@ -213,12 +175,4 @@ struct ContentView: View {
         guard let responder = NSApp.keyWindow?.firstResponder else { return false }
         return responder is NSTextView || responder is NSTextField
     }
-}
-
-private struct WindowActivationView: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        NSView(frame: .zero)
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {}
 }

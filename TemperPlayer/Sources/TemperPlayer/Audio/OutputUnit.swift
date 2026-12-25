@@ -49,6 +49,12 @@ struct OutputDevice: Equatable {
         return Int(device) + Int(stream)
     }
 
+    /// The default output. Development builds can name another one, so that tests
+    /// make no sound.
+    static var preferred: OutputDevice? {
+        ProcessInfo.processInfo.environment["TEMPERPLAYER_OUTPUT_UID"].flatMap(named(uid:)) ?? systemDefault
+    }
+
     /// What an open output depends on.
     struct Format: Equatable {
         let sampleRate: Double
@@ -169,8 +175,9 @@ final class OutputUnit {
     }
 
     private func set<T>(_ property: AudioUnitPropertyID, _ scope: AudioUnitScope, _ value: T, _ step: String) throws {
-        var value = value
-        let status = AudioUnitSetProperty(unit, property, scope, 0, &value, UInt32(MemoryLayout<T>.size))
+        let status = withUnsafeBytes(of: value) {
+            AudioUnitSetProperty(unit, property, scope, 0, $0.baseAddress, UInt32($0.count))
+        }
         guard status == noErr else { throw Failure(step: step, status: status) }
     }
 }

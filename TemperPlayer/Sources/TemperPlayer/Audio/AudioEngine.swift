@@ -517,3 +517,8 @@ extension AudioEngine {
         queue.async { [self] in outputChanged() }
     }
 }
+
+extension AudioEngine {
+    /// How far the limiter turned the sound down since the last call. 1 is not at all.
+    func takeLowestGain() -> Float { tp_stream_take_lowest_gain(playhead.stream.pointer) }
+}

@@ -6,15 +6,17 @@ struct FileTreeView: View {
     @EnvironmentObject var playback: PlaybackController
     @EnvironmentObject var actions: LibraryActions
     @Environment(\.uiScale) var uiScale
-    @Binding var hoveredTrackId: String?
     let searchText: String
     @AppStorage("librarySort") private var sortName = LibrarySort.dateAdded.rawValue
     @AppStorage("librarySortAscending") private var ascending = true
     @State private var selectionAnchor: String?
 
-    private var filteredTracks: [Track] {
-        LibraryQuery.sorted(LibraryQuery.filter(library.tracks, search: searchText),
-                            by: LibrarySort(rawValue: sortName) ?? .dateAdded, ascending: ascending)
+    /// Kept, because sorting a large library for every redraw makes scrolling stutter.
+    @State private var filteredTracks: [Track] = []
+
+    private func refresh() {
+        filteredTracks = LibraryQuery.sorted(LibraryQuery.filter(library.tracks, search: searchText),
+                                             by: LibrarySort(rawValue: sortName) ?? .dateAdded, ascending: ascending)
     }
 
     private var selectedTracks: [Track] {
@@ -24,6 +26,7 @@ struct FileTreeView: View {
     var body: some View {
         GeometryReader { geo in
             let layout = FileTableLayout(width: geo.size.width, uiScale: uiScale)
+            let queued = Set(playerState.upcomingQueue.map(\.id))
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Menu {
@@ -50,7 +53,7 @@ struct FileTreeView: View {
                         .accessibilityLabel("Remove selected tracks from library")
                     }
                 }
-                .font(.system(size: 10 * uiScale))
+                .font(.system(size: 12.5 * uiScale))
                 .padding(.horizontal, 12 * uiScale)
                 .padding(.vertical, 7 * uiScale)
                 FileTableHeader(layout: layout)
@@ -65,12 +68,10 @@ struct FileTreeView: View {
                                     FileTreeRow(
                                         track: track, index: idx,
                                         isPlaying: playerState.currentTrack?.id == track.id,
-                                        isQueued: playerState.upcomingQueue.contains(where: { $0.id == track.id }),
-                                        isSelected: playerState.selectedTrackIds.contains(track.id),
-                                        isHovered: hoveredTrackId == track.id, layout: layout
+                                        isQueued: queued.contains(track.id),
+                                        isSelected: playerState.selectedTrackIds.contains(track.id), layout: layout
                                     )
                                     .id(track.id)
-                                    .onHover { hoveredTrackId = $0 ? track.id : nil }
                                     .onTapGesture(count: 2) { playTrack(track) }
                                     .onTapGesture { select(track) }
                                     .contextMenu {
@@ -94,8 +95,13 @@ struct FileTreeView: View {
                 }
             }
         }
-        .font(.system(size: 11 * uiScale, design: .monospaced))
-        .onAppear { playerState.setVisibleTracks(filteredTracks) }
+        .font(.system(size: 12.5 * uiScale))
+        .onAppear {
+            refresh()
+            playerState.setVisibleTracks(filteredTracks)
+        }
+        .onChange(of: library.tracks) { refresh() }
+        .onChange(of: [searchText, sortName, "\(ascending)"]) { refresh() }
         .onChange(of: filteredTracks.map(\.id)) { _, ids in
             playerState.setVisibleTracks(filteredTracks)
             playerState.selectedTrackIds.formIntersection(ids)
@@ -125,16 +131,16 @@ struct FileTableLayout {
 
     var spacing: CGFloat { 8 * uiScale }
     var iconWidth: CGFloat { 16 * uiScale }
-    var artistWidth: CGFloat { min(116 * uiScale, max(78 * uiScale, width * 0.17)) }
-    var albumWidth: CGFloat { min(126 * uiScale, max(82 * uiScale, width * 0.18)) }
-    var formatWidth: CGFloat { 34 * uiScale }
-    var durationWidth: CGFloat { 42 * uiScale }
+    var artistWidth: CGFloat { max(90 * uiScale, width * 0.2) }
+    var albumWidth: CGFloat { max(90 * uiScale, width * 0.2) }
+    var formatWidth: CGFloat { 42 * uiScale }
+    var durationWidth: CGFloat { 52 * uiScale }
     var horizontalPadding: CGFloat { 10 * uiScale }
-    var showArtist: Bool { width >= 500 * uiScale }
-    var showAlbum: Bool { width >= 680 * uiScale }
-    var showFormat: Bool { width >= 760 * uiScale }
-    var rowFontSize: CGFloat { 10 * uiScale }
-    var subFontSize: CGFloat { 8 * uiScale }
+    var showArtist: Bool { width >= 420 * uiScale }
+    var showAlbum: Bool { width >= 580 * uiScale }
+    var showFormat: Bool { width >= 680 * uiScale }
+    var rowFontSize: CGFloat { 13 * uiScale }
+    var subFontSize: CGFloat { 11 * uiScale }
 }
 
 private struct FileTableHeader: View {
@@ -153,12 +159,12 @@ private struct FileTableHeader: View {
                 Text("ALBUM").frame(width: layout.albumWidth, alignment: .leading)
             }
             if layout.showFormat {
-                Text("FMT").frame(width: layout.formatWidth, alignment: .leading)
+                Text("TYPE").frame(width: layout.formatWidth, alignment: .leading)
             }
             Text("TIME").frame(width: layout.durationWidth, alignment: .trailing)
         }
-        .font(.system(size: 8 * layout.uiScale, weight: .medium, design: .monospaced))
-        .foregroundColor(Color(white: 0.32))
+        .font(.system(size: 10.5 * layout.uiScale, weight: .medium))
+        .foregroundColor(Theme.tertiary)
         .padding(.horizontal, layout.horizontalPadding)
         .padding(.vertical, 5 * layout.uiScale)
         .background(Color(white: 0.025))
@@ -172,31 +178,31 @@ struct FileTreeRow: View {
     let isPlaying: Bool
     let isQueued: Bool
     let isSelected: Bool
-    let isHovered: Bool
     let layout: FileTableLayout
+    @State private var isHovered = false
 
     private var rowBg: Color {
-        if isPlaying { return Color(red: 0.11, green: 0.13, blue: 0.12) }
-        if isSelected { return Color(red: 0.14, green: 0.14, blue: 0.19) }
-        if isHovered { return Color.white.opacity(0.035) }
+        if isSelected { return Theme.selection }
+        if isPlaying { return Theme.playing }
+        if isHovered { return Color.white.opacity(0.09) }
         return index.isMultiple(of: 2) ? Color(white: 0.035) : Color(white: 0.048)
     }
 
     var body: some View {
         HStack(spacing: layout.spacing) {
-            Text(statusGlyph)
-                .foregroundColor(statusColor)
+            Image(systemName: isPlaying ? "speaker.wave.2.fill" : isQueued ? "text.badge.plus" : "music.note")
+                .font(.system(size: 10 * layout.uiScale))
+                .foregroundStyle(isPlaying || isQueued ? Theme.accent : Theme.faint)
                 .frame(width: layout.iconWidth)
+                .accessibilityLabel(isPlaying ? "Playing" : isQueued ? "In queue" : "")
 
             VStack(alignment: .leading, spacing: 1 * layout.uiScale) {
-                Text(track.title ?? fileName)
-                    .foregroundColor(isPlaying ? .white : Color(white: 0.68))
+                Text(track.displayTitle)
+                    .foregroundStyle(isPlaying ? Theme.accent : Theme.text)
                     .lineLimit(1)
-                if track.title != nil && track.title != fileName {
-                    Text(fileName)
-                        .font(.system(size: layout.subFontSize, design: .monospaced))
-                        .foregroundColor(Color(white: 0.28))
-                        .lineLimit(1)
+                if !layout.showArtist {
+                    Text(track.artist ?? "Unknown Artist")
+                        .font(.system(size: layout.subFontSize)).foregroundStyle(Theme.tertiary).lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -204,57 +210,35 @@ struct FileTreeRow: View {
 
             if layout.showArtist {
                 Text(track.artist ?? "Unknown Artist")
-                    .foregroundColor(Color(white: 0.58))
+                    .foregroundColor(Theme.secondary)
                     .lineLimit(1)
                     .frame(width: layout.artistWidth, alignment: .leading)
             }
 
             if layout.showAlbum {
                 Text(track.album ?? "Unknown Album")
-                    .foregroundColor(Color(white: 0.45))
+                    .foregroundColor(Theme.tertiary)
                     .lineLimit(1)
                     .frame(width: layout.albumWidth, alignment: .leading)
             }
 
             if layout.showFormat {
                 Text(track.format.uppercased())
-                    .foregroundColor(Color(white: 0.36))
+                    .foregroundColor(Theme.tertiary)
                     .frame(width: layout.formatWidth, alignment: .leading)
             }
 
-            Text(formatDuration(track.duration))
-                .foregroundColor(Color(white: 0.35))
-                .font(.system(size: layout.rowFontSize, design: .monospaced))
+            Text(track.formattedDuration)
+                .foregroundColor(Theme.tertiary)
+                .font(.system(size: layout.rowFontSize))
                 .frame(width: layout.durationWidth, alignment: .trailing)
         }
-        .font(.system(size: layout.rowFontSize, design: .monospaced))
+        .font(.system(size: layout.rowFontSize))
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .padding(.vertical, 6 * layout.uiScale)
         .padding(.horizontal, layout.horizontalPadding)
         .background(rowBg)
-    }
-
-    private var fileName: String {
-        URL(fileURLWithPath: track.path).lastPathComponent
-    }
-
-    private var statusGlyph: String {
-        if isPlaying { return "\u{25B6}" }
-        if isQueued { return "+" }
-        return "\u{266A}"
-    }
-
-    private var statusColor: Color {
-        if isPlaying { return .white }
-        if isQueued { return Color(red: 0.45, green: 0.8, blue: 0.52) }
-        return Color(white: 0.28)
-    }
-
-    private func formatDuration(_ d: Double) -> String {
-        guard d.isFinite, d > 0 else { return "--:--" }
-        let m = Int(d) / 60
-        let s = Int(d) % 60
-        return String(format: "%d:%02d", m, s)
+        .onHover { isHovered = $0 }
     }
 }

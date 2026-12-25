@@ -78,6 +78,8 @@ final class PlaybackController: ObservableObject {
         } else if let queued = playerState.advanceToNext() {
             resetFailures()
             start(queued)
+        } else if let track = playerState.selectedVisibleTrack ?? playerState.visibleTracks.first {
+            play(track: track, context: playerState.visibleTracks, title: "Library")
         }
     }
 
