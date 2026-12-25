@@ -7,7 +7,7 @@
     <img src="https://img.shields.io/badge/DSP-Zig-yellow?logo=zig" alt="Zig DSP core">
     <img src="https://img.shields.io/badge/release-v0.3.0-blueviolet" alt="v0.3.0">
   </p>
-  <img width="1280" height="720" alt="TemperPlayer library and visualization workspace" src="https://github.com/user-attachments/assets/21460c7f-2bb7-4c37-8a1f-e367e1821284" />
+  <img width="1280" alt="TemperPlayer playing a track with all its meters" src="docs/images/temperplayer.png">
 </div>
 
 ## What it does
@@ -38,7 +38,7 @@ The download targets **Apple silicon** and requires **macOS 14 or newer**. It is
 Prerequisites:
 
 - macOS 14+
-- Xcode 15.3+
+- Xcode 16+
 - Zig 0.16.0
 
 ```bash

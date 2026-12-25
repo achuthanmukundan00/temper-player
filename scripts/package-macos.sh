@@ -44,6 +44,8 @@ while IFS= read -r rpath; do
         /*) install_name_tool -delete_rpath "$rpath" "$exe" ;;
     esac
 done < <(otool -l "$exe" | awk '/cmd LC_RPATH/{getline; getline; sub(/^[[:space:]]*path /, ""); sub(/ \(offset [0-9]+\)$/, ""); print}')
+# Debug symbols carry the paths of the machine that built them.
+strip -S -x "$exe" "$app/Contents/Frameworks/libtemperplayer.dylib"
 install_name_tool -id '@rpath/libtemperplayer.dylib' "$app/Contents/Frameworks/libtemperplayer.dylib"
 codesign --force --sign - "$app/Contents/Frameworks/libtemperplayer.dylib"
 codesign --force --sign - "$app"
