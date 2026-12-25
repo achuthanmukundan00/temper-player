@@ -43,6 +43,10 @@ export fn tp_stream_append(s: *Stream, left: [*]const f32, right: [*]const f32, 
     return @intCast(s.deck.append(left[0..size(count)], right[0..size(count)]));
 }
 
+export fn tp_stream_truncate(s: *Stream, count: i64) bool {
+    return s.truncate(count);
+}
+
 export fn tp_stream_end_input(s: *Stream) void {
     s.deck.ended = true;
 }

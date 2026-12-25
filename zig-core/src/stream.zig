@@ -109,6 +109,17 @@ pub const Stream = struct {
         self.cued = true;
     }
 
+    /// Forgets appended audio from `count` samples after the cue onward, so
+    /// something else can follow. False if it has been rendered already.
+    pub fn truncate(self: *Stream, count: i64) bool {
+        const deck = &self.deck;
+        const used = deck.shifter.state.position + @as(i64, @intCast(deck.shifter.lookahead()));
+        if (count < used or count > deck.source.end) return false;
+        deck.source.truncate(count);
+        deck.ended = false;
+        return true;
+    }
+
     pub fn setCents(self: *Stream, cents: f64) void {
         const before = self.deck.shifter.target;
         self.deck.shifter.setCents(cents);
@@ -493,6 +504,25 @@ test "pausing fades, holds the position and resumes there" {
     try bench.run(10);
     try testing.expectEqual(tone(@as(usize, @intCast(held)) + 1000, 440, 0.5), bench.left.items[resumed + 1000]);
     try testing.expect(bench.largestStep(0) < 1.2 * 0.5 * 2 * std.math.pi * 440.0 / 48000.0);
+}
+
+test "what comes next can be exchanged until it is rendered" {
+    var bench = try Bench.init();
+    defer bench.deinit();
+    bench.stream.cue(0);
+    bench.feed(48000, 440, 0.5, 0);
+    bench.feed(20000, 100, 0.1, 0);
+    bench.stream.deck.ended = true;
+    bench.stream.setPlaying(true);
+    try bench.run(10);
+    try testing.expect(bench.stream.truncate(48000));
+    bench.feed(20000, 440, 0.5, 48000);
+    try bench.run(100);
+    for (bench.left.items[480..], 480..) |x, i| {
+        if (i < 48000) try testing.expectEqual(tone(i, 440, 0.5), x);
+    }
+    try testing.expectEqual(tone(50000, 440, 0.5), bench.stream.left[50000]);
+    try testing.expect(!bench.stream.truncate(48000));
 }
 
 test "running dry fades out and recovers by itself" {

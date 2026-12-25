@@ -28,6 +28,9 @@ int32_t tp_stream_room(const tp_stream *s);
 int32_t tp_stream_append(tp_stream *s, const float *left, const float *right, int32_t count);
 /// Nothing more will be appended.
 void tp_stream_end_input(tp_stream *s);
+/// Forgets samples from `count` after the cue onward, so something else can
+/// follow. False if it is too late.
+bool tp_stream_truncate(tp_stream *s, int64_t count);
 /// Samples appended since the cue, not counting the preroll.
 int64_t tp_stream_appended(const tp_stream *s);
 /// Index of the cue's first sample. False while the cue is not in place yet.

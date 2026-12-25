@@ -1,10 +1,20 @@
 import Foundation
 import Combine
 
+/// The playback time changes many times a second. It is separate so that only
+/// views that show it are updated.
+final class PlaybackClock: ObservableObject {
+    @Published var time: Double = 0
+}
+
 class PlayerState: ObservableObject {
+    let clock = PlaybackClock()
     @Published var currentTrack: Track?
     @Published var isPlaying = false
-    @Published var currentTime: Double = 0
+    var currentTime: Double {
+        get { clock.time }
+        set { if clock.time != newValue { clock.time = newValue } }
+    }
     @Published var duration: Double = 0
     @Published var queue: [Track] = []
     @Published var queueIndex: Int?
@@ -29,7 +39,11 @@ class PlayerState: ObservableObject {
     private var originalQueue: [Track] = []
     // Each shuffled position refers to an occurrence, not a track ID. A track
     // may appear more than once, including on both sides of the current item.
-    private var shuffledIndices: [Int] = []
+    private var shuffledIndices: [Int] = [] {
+        didSet { wrappedIndices = nil }
+    }
+    /// Order of the next pass, once something asked what comes after this one.
+    private var wrappedIndices: [Int]?
 
     enum RepeatMode: Int { case off = 0, all, one }
 
@@ -62,7 +76,7 @@ class PlayerState: ObservableObject {
     }
 
     var displayPath: String {
-        guard let t = currentTrack else { return "no buffer loaded" }
+        guard let t = currentTrack else { return "Nothing playing" }
         let url = URL(fileURLWithPath: t.path)
         let dir = url.deletingLastPathComponent().lastPathComponent
         return "\(dir)/\(url.lastPathComponent)"
@@ -159,7 +173,7 @@ class PlayerState: ObservableObject {
         // End of queue — wrap if repeat all
         if repeatMode == .all {
             if isShuffled && reshuffleOnRepeat {
-                shuffledIndices.shuffle()
+                shuffledIndices = wrappedIndices ?? shuffledIndices.shuffled()
                 queue = shuffledIndices.map { originalQueue[$0] }
             }
             queueIndex = 0
@@ -167,6 +181,19 @@ class PlayerState: ObservableObject {
             return queue[0]
         }
         return nil
+    }
+
+    /// What plays when the current track ends, without moving there yet.
+    /// `advanceToNext` then goes to the same track.
+    func peekNext() -> Track? {
+        guard let index = queueIndex, queue.indices.contains(index) else { return nil }
+        if repeatMode == .one { return currentTrack }
+        if index + 1 < queue.count { return queue[index + 1] }
+        guard repeatMode == .all else { return nil }
+        guard isShuffled else { return queue[0] }
+        let order = wrappedIndices ?? shuffledIndices.shuffled()
+        wrappedIndices = order
+        return originalQueue[order[0]]
     }
 
     func retreatToPrevious() -> Track? {
