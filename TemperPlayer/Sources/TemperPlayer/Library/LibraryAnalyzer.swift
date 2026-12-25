@@ -66,6 +66,8 @@ final class LibraryAnalyzer: ObservableObject {
     /// Tracks queued, running or failed, so none is tried twice in a session.
     private var known: Set<String> = []
     private var workers = 0
+    private var results: [(id: String, report: tp_report, tags: Tags?)] = []
+    private var isSaving = false
 
     init(database: Database, artwork: ArtworkStore, directory: URL) {
         self.database = database
@@ -110,6 +112,20 @@ final class LibraryAnalyzer: ObservableObject {
 
     private func url(for id: String) -> URL { directory.appendingPathComponent("\(id).waveform") }
 
+    /// Saves together what arrives within two seconds. Every save refreshes the
+    /// whole library, which is too slow to do for each of thousands of tracks.
+    private func saveSoon() {
+        guard !isSaving else { return }
+        isSaving = true
+        Task {
+            try? await Task.sleep(for: .seconds(pending.isEmpty ? 0.1 : 2))
+            isSaving = false
+            let batch = results
+            results = []
+            database.saveAnalyses(batch)
+        }
+    }
+
     private func work() async {
         defer { workers -= 1 }
         while !pending.isEmpty {
@@ -130,7 +146,8 @@ final class LibraryAnalyzer: ObservableObject {
             guard let (analysis, tags) = result else { continue }
             // Earlier versions read no tags from these formats. Only what is
             // still missing is filled in, never something that was edited.
-            database.saveAnalysis(of: track.id, analysis.report, tags: tags)
+            results.append((track.id, analysis.report, tags))
+            saveSoon()
             if let cover = tags?.artwork, !artwork.contains(track.id) {
                 await Task.detached { [artwork] in _ = artwork.set(cover, for: [track.id]) }.value
             }

@@ -10,7 +10,7 @@ struct CompactPlayerView: View {
     var body: some View {
         VStack(spacing: small ? 8 : 14) {
             Spacer(minLength: 0)
-            let cover = min(size.width - 60, size.height - (small ? 150 : 230), 320)
+            let cover = min(size.width - 60, size.height - (small ? 215 : 230), 320)
             if cover > 48 { ArtworkView(trackID: playerState.currentTrack?.id, size: cover) }
             VStack(spacing: 3) {
                 Text(playerState.currentTrack?.displayTitle ?? "Nothing playing").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)

@@ -155,36 +155,41 @@ class Database: ObservableObject {
   }
 
   /// Stores measurements, and tags for fields that are still empty.
-  func saveAnalysis(of id: String, _ report: tp_report, tags: Tags?) {
+  func saveAnalyses(_ results: [(id: String, report: tp_report, tags: Tags?)]) {
+    let known = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
     perform("Save analysis", clearErrorOnSuccess: false) {
-      guard let current = tracks.first(where: { $0.id == id }) else { return }
       let updated = try transaction {
-        try execute("""
-          UPDATE tracks SET lufs = ?, true_peak = ?, dynamic_range = ?, phase_correlation = ?,
-            dc_offset = ?, loudness_range = ?, analysis_version = ? WHERE id = ?
-          """, [
-            .real(finite(report.integrated)), .real(finite(report.true_peak)), .real(report.dynamics),
-            .real(report.correlation), .real(report.dc_offset * 100), .real(report.range),
-            .integer(Analysis.version), .text(id),
-          ])
-        if let tags {
-          let stem = URL(fileURLWithPath: current.path).deletingPathExtension().lastPathComponent
-          if let title = tags.title, current.title == nil || current.title == stem {
-            try execute("UPDATE tracks SET title = ? WHERE id = ?", [.text(title), .text(id)])
-          }
-          try execute("""
-            UPDATE tracks SET artist = COALESCE(artist, ?), album = COALESCE(album, ?),
-              album_artist = COALESCE(album_artist, ?), genre = COALESCE(genre, ?), year = COALESCE(year, ?),
-              track_no = COALESCE(track_no, ?), disc_no = COALESCE(disc_no, ?) WHERE id = ?
-            """, [
-              .text(tags.artist), .text(tags.album), .text(tags.albumArtist), .text(tags.genre), .integer(tags.year),
-              .integer(tags.trackNo), .integer(tags.discNo), .text(id),
-            ])
-        }
-        return try fetchTrack(id: id)
+        try results.compactMap { result in try known[result.id].map { try saveAnalysis(of: $0, result.report, result.tags) } }
       }
-      publishTracks([updated])
+      if !updated.isEmpty { publishTracks(updated) }
     }
+  }
+
+  private func saveAnalysis(of current: Track, _ report: tp_report, _ tags: Tags?) throws -> Track {
+    let id = current.id
+    try execute("""
+      UPDATE tracks SET lufs = ?, true_peak = ?, dynamic_range = ?, phase_correlation = ?,
+        dc_offset = ?, loudness_range = ?, analysis_version = ? WHERE id = ?
+      """, [
+        .real(finite(report.integrated)), .real(finite(report.true_peak)), .real(report.dynamics),
+        .real(report.correlation), .real(report.dc_offset * 100), .real(report.range),
+        .integer(Analysis.version), .text(id),
+      ])
+    if let tags {
+      let stem = URL(fileURLWithPath: current.path).deletingPathExtension().lastPathComponent
+      if let title = tags.title, current.title == nil || current.title == stem {
+        try execute("UPDATE tracks SET title = ? WHERE id = ?", [.text(title), .text(id)])
+      }
+      try execute("""
+        UPDATE tracks SET artist = COALESCE(artist, ?), album = COALESCE(album, ?),
+          album_artist = COALESCE(album_artist, ?), genre = COALESCE(genre, ?), year = COALESCE(year, ?),
+          track_no = COALESCE(track_no, ?), disc_no = COALESCE(disc_no, ?) WHERE id = ?
+        """, [
+          .text(tags.artist), .text(tags.album), .text(tags.albumArtist), .text(tags.genre), .integer(tags.year),
+          .integer(tags.trackNo), .integer(tags.discNo), .text(id),
+        ])
+    }
+    return try fetchTrack(id: id)
   }
 
   /// Silence has no loudness.
