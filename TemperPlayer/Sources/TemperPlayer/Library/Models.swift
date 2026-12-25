@@ -27,8 +27,9 @@ struct Track: Identifiable, Codable, Equatable {
   var truePeak: Double?
   var dynamicRange: Double?
   var phaseCorrelation: Double?
-
-  static func == (lhs: Track, rhs: Track) -> Bool { lhs.id == rhs.id }
+  var loudnessRange: Double?
+  /// Which `Analysis.version` measured the track, or 0.
+  var analysisVersion = 0
 }
 
 struct Playlist: Identifiable, Codable {
@@ -38,19 +39,4 @@ struct Playlist: Identifiable, Codable {
   var created: Date
   var modified: Date
   var tracks: [String]  // track IDs in order
-}
-
-struct StreamInfo {
-  let format: String
-  let sampleRate: Int
-  let bitDepth: Int
-  let channels: Int
-  let duration: Double
-  let lufs: Double
-  let truePeak: Double
-  let peak: Double
-  let dynamicRange: Double
-  let phaseCorrelation: Double
-  let dcOffset: Double
-  let phaseOk: Bool
 }

@@ -20,7 +20,10 @@ struct LibraryBrowserView: View {
         var tracks: [Track] { albums.flatMap(\.tracks) }
     }
 
-    private var artists: [ArtistGroup] {
+    /// Kept, because grouping a large library for every redraw is slow.
+    @State private var artists: [ArtistGroup] = []
+
+    private func grouped() -> [ArtistGroup] {
         let filtered = LibraryQuery.filter(library.tracks, search: searchText)
         let grouped = Dictionary(grouping: filtered) { $0.albumArtist ?? $0.artist ?? "Unknown Artist" }
         return grouped.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { artist in
@@ -67,6 +70,7 @@ struct LibraryBrowserView: View {
                                 }
                             } label: {
                                 HStack {
+                                    ArtworkView(trackID: artist.tracks.first?.id, size: 28 * uiScale)
                                     Text(artist.id).fontWeight(.semibold)
                                     Spacer()
                                     Text("\(artist.tracks.count)").foregroundStyle(.secondary)
@@ -84,8 +88,13 @@ struct LibraryBrowserView: View {
                 }
             }
         }
-        .font(.system(size: 11 * uiScale, design: .monospaced))
-        .onAppear { playerState.setVisibleTracks(visibleTracks) }
+        .font(.system(size: 13 * uiScale))
+        .onAppear {
+            artists = grouped()
+            playerState.setVisibleTracks(visibleTracks)
+        }
+        .onChange(of: library.tracks) { artists = grouped() }
+        .onChange(of: searchText) { artists = grouped() }
         .onChange(of: visibleTracks.map(\.id)) { _, _ in playerState.setVisibleTracks(visibleTracks) }
     }
 
@@ -104,7 +113,7 @@ struct LibraryBrowserView: View {
         }
         .padding(.vertical, 7)
         .padding(.horizontal, 8)
-        .background(playerState.selectedTrackIds.contains(track.id) ? Color.white.opacity(0.10) : .clear)
+        .background(playerState.selectedTrackIds.contains(track.id) ? Theme.selection : .clear)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { playback.play(track: track, context: album.tracks, title: album.name) }
         .onTapGesture {

@@ -1,7 +1,7 @@
 .{
     .name = .temperplayer,
-    .version = "0.2.0",
+    .version = "0.3.0",
     .minimum_zig_version = "0.16.0",
-    .paths = .{ "build.zig", "build.zig.zon", "src", "libs" },
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
     .fingerprint = 0x6387be902f253852,
 }

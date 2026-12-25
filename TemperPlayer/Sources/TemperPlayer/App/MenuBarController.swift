@@ -5,22 +5,15 @@ import Combine
 final class MenuBarController: NSObject, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
     private var popover: NSPopover!
-    private var hostingController: NSHostingController<MenuBarView>!
+    private var hostingController: NSHostingController<AnyView>!
     private var eventMonitor: Any?
     private var cancellables = Set<AnyCancellable>()
 
     private let playerState: PlayerState
-    private let audioManager: AudioManager
-    private let playback: PlaybackController
-    private let library: Database
-    private let importService: ImportService
 
-    init(playerState: PlayerState, audioManager: AudioManager, playback: PlaybackController, library: Database, importService: ImportService) {
+    init(playerState: PlayerState, content: AnyView) {
         self.playerState = playerState
-        self.audioManager = audioManager
-        self.playback = playback
-        self.library = library
-        self.importService = importService
+        hostingController = NSHostingController(rootView: content)
         super.init()
         setup()
         observePlaybackState()
@@ -43,17 +36,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             button.target = self
         }
 
-        let contentView = MenuBarView(
-            playerState: playerState,
-            audioManager: audioManager,
-            playback: playback,
-            library: library,
-            importService: importService
-        )
-        hostingController = NSHostingController(rootView: contentView)
-
+        hostingController.sizingOptions = .preferredContentSize
         popover = NSPopover()
-        popover.contentSize = NSSize(width: 320, height: 140)
         popover.behavior = .applicationDefined
         popover.delegate = self
         popover.contentViewController = hostingController

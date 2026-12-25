@@ -1,3 +1,4 @@
+import CTemperPlayer
 import Combine
 import Foundation
 import SQLite3
@@ -101,43 +102,99 @@ class Database: ObservableObject {
       CREATE INDEX IF NOT EXISTS idx_play_history_played_at ON play_history(played_at);
       CREATE INDEX IF NOT EXISTS idx_playlist_tracks_position ON playlist_tracks(playlist_id, position);
       """)
-  }
-
-  func insert(track: Track) {
-    perform("Save track") {
-      let saved = try transaction {
-        // Updating the existing row keeps its history and playlist foreign keys intact.
-        try execute("""
-          INSERT INTO tracks
-          (id, path, title, artist, album, album_artist, track_no, disc_no, year, genre,
-           duration, format, sample_rate, bit_depth, channels, bitrate, file_size, date_added,
-           last_played, play_count, artwork_path, dc_offset, lufs, true_peak, dynamic_range, phase_correlation)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-          ON CONFLICT(id) DO UPDATE SET
-            path = excluded.path, title = excluded.title, artist = excluded.artist,
-            album = excluded.album, album_artist = excluded.album_artist,
-            track_no = excluded.track_no, disc_no = excluded.disc_no, year = excluded.year,
-            genre = excluded.genre, duration = excluded.duration, format = excluded.format,
-            sample_rate = excluded.sample_rate, bit_depth = excluded.bit_depth,
-            channels = excluded.channels, bitrate = excluded.bitrate, file_size = excluded.file_size,
-            artwork_path = excluded.artwork_path, dc_offset = excluded.dc_offset,
-            lufs = excluded.lufs, true_peak = excluded.true_peak,
-            dynamic_range = excluded.dynamic_range, phase_correlation = excluded.phase_correlation
-          """, [
-            .text(track.id), .text(track.path), .text(track.title), .text(track.artist),
-            .text(track.album), .text(track.albumArtist), .integer(track.trackNo),
-            .integer(track.discNo), .integer(track.year), .text(track.genre), .real(track.duration),
-            .text(track.format), .integer(track.sampleRate), .integer(track.bitDepth),
-            .integer(track.channels), .integer(track.bitrate), .integer(track.fileSize),
-            .text(iso.string(from: track.dateAdded)), .text(track.lastPlayed.map { iso.string(from: $0) }),
-            .integer(track.playCount), .text(track.artworkPath), .real(track.dcOffset),
-            .real(track.lufs), .real(track.truePeak), .real(track.dynamicRange), .real(track.phaseCorrelation),
-          ])
-        return try fetchTrack(id: track.id)
-      }
-      publishTracks([saved])
+    // Added in v0.3.0. Older versions ignore columns they do not know.
+    let columns = Set(try query("PRAGMA table_info(tracks)") { self.string($0, 1) ?? "" })
+    for (name, type) in [("loudness_range", "REAL"), ("analysis_version", "INTEGER NOT NULL DEFAULT 0")] where !columns.contains(name) {
+      try executeSQL("ALTER TABLE tracks ADD COLUMN \(name) \(type)")
     }
   }
+
+  func insert(track: Track) { insert(tracks: [track]) }
+
+  /// Saves all of them or none.
+  @discardableResult
+  func insert(tracks new: [Track]) -> Bool {
+    perform("Save track") {
+      let saved = try transaction { try new.map(save) }
+      publishTracks(saved)
+    }
+  }
+
+  private func save(_ track: Track) throws -> Track {
+    // Updating the existing row keeps its history and playlist foreign keys intact.
+    try execute("""
+      INSERT INTO tracks
+      (id, path, title, artist, album, album_artist, track_no, disc_no, year, genre,
+       duration, format, sample_rate, bit_depth, channels, bitrate, file_size, date_added,
+       last_played, play_count, artwork_path, dc_offset, lufs, true_peak, dynamic_range, phase_correlation,
+       loudness_range, analysis_version)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET
+        path = excluded.path, title = excluded.title, artist = excluded.artist,
+        album = excluded.album, album_artist = excluded.album_artist,
+        track_no = excluded.track_no, disc_no = excluded.disc_no, year = excluded.year,
+        genre = excluded.genre, duration = excluded.duration, format = excluded.format,
+        sample_rate = excluded.sample_rate, bit_depth = excluded.bit_depth,
+        channels = excluded.channels, bitrate = excluded.bitrate, file_size = excluded.file_size,
+        artwork_path = excluded.artwork_path, dc_offset = excluded.dc_offset,
+        lufs = excluded.lufs, true_peak = excluded.true_peak,
+        dynamic_range = excluded.dynamic_range, phase_correlation = excluded.phase_correlation,
+        loudness_range = excluded.loudness_range, analysis_version = excluded.analysis_version
+      """, [
+        .text(track.id), .text(track.path), .text(track.title), .text(track.artist),
+        .text(track.album), .text(track.albumArtist), .integer(track.trackNo),
+        .integer(track.discNo), .integer(track.year), .text(track.genre), .real(track.duration),
+        .text(track.format), .integer(track.sampleRate), .integer(track.bitDepth),
+        .integer(track.channels), .integer(track.bitrate), .integer(track.fileSize),
+        .text(iso.string(from: track.dateAdded)), .text(track.lastPlayed.map { iso.string(from: $0) }),
+        .integer(track.playCount), .text(track.artworkPath), .real(track.dcOffset),
+        .real(track.lufs), .real(track.truePeak), .real(track.dynamicRange), .real(track.phaseCorrelation),
+        .real(track.loudnessRange), .integer(track.analysisVersion),
+      ])
+    return try fetchTrack(id: track.id)
+  }
+
+  /// Stores measurements, and tags for fields that are still empty.
+  func saveAnalyses(_ results: [(id: String, report: tp_report, tags: Tags?)]) {
+    let known = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
+    perform("Save analysis", clearErrorOnSuccess: false) {
+      let updated = try transaction {
+        try results.compactMap { result in try known[result.id].map { try saveAnalysis(of: $0, result.report, result.tags) } }
+      }
+      if !updated.isEmpty { publishTracks(updated) }
+    }
+  }
+
+  private func saveAnalysis(of current: Track, _ report: tp_report, _ tags: Tags?) throws -> Track {
+    let id = current.id
+    try execute("""
+      UPDATE tracks SET lufs = ?, true_peak = ?, dynamic_range = ?, phase_correlation = ?,
+        dc_offset = ?, loudness_range = ?, analysis_version = ? WHERE id = ?
+      """, [
+        .real(finite(report.integrated)), .real(finite(report.true_peak)), .real(report.dynamics),
+        .real(report.correlation), .real(report.dc_offset * 100), .real(report.range),
+        .integer(Analysis.version), .text(id),
+      ])
+    if let tags {
+      let stem = URL(fileURLWithPath: current.path).deletingPathExtension().lastPathComponent
+      if let title = tags.title, current.title == nil || current.title == stem {
+        try execute("UPDATE tracks SET title = ? WHERE id = ?", [.text(title), .text(id)])
+      }
+      try execute("""
+        UPDATE tracks SET artist = COALESCE(artist, ?), album = COALESCE(album, ?),
+          album_artist = COALESCE(album_artist, ?), genre = COALESCE(genre, ?), year = COALESCE(year, ?),
+          track_no = COALESCE(track_no, ?), disc_no = COALESCE(disc_no, ?) WHERE id = ?
+        """, [
+          .text(tags.artist), .text(tags.album), .text(tags.albumArtist), .text(tags.genre), .integer(tags.year),
+          .integer(tags.trackNo), .integer(tags.discNo), .text(id),
+        ])
+    }
+    return try fetchTrack(id: id)
+  }
+
+  /// Silence has no loudness.
+  private func finite(_ value: Double) -> Double? { value.isFinite ? value : nil }
+
 
   func loadTracks() {
     perform("Load tracks", clearErrorOnSuccess: false) {
@@ -395,17 +452,23 @@ class Database: ObservableObject {
       fileSize: Int(sqlite3_column_int64(stmt, 16)), dateAdded: date(string(stmt, 17)) ?? .distantPast,
       lastPlayed: date(string(stmt, 18)), playCount: Int(sqlite3_column_int64(stmt, 19)),
       artworkPath: string(stmt, 20), dcOffset: real(stmt, 21), lufs: real(stmt, 22),
-      truePeak: real(stmt, 23), dynamicRange: real(stmt, 24), phaseCorrelation: real(stmt, 25)
+      truePeak: real(stmt, 23), dynamicRange: real(stmt, 24), phaseCorrelation: real(stmt, 25),
+      loudnessRange: real(stmt, 26), analysisVersion: integer(stmt, 27) ?? 0
     )
   }
 
   private func fetchPlaylists() throws -> [Playlist] {
-    try query("SELECT id, name, description, created, modified FROM playlists ORDER BY name ASC, id ASC") { stmt in
+    var members: [String: [String]] = [:]
+    let rows = try query("SELECT playlist_id, track_id FROM playlist_tracks ORDER BY playlist_id, position ASC, track_id ASC") {
+      (self.string($0, 0)!, self.string($0, 1)!)
+    }
+    for (playlist, track) in rows { members[playlist, default: []].append(track) }
+    return try query("SELECT id, name, description, created, modified FROM playlists ORDER BY name ASC, id ASC") { stmt in
       let id = self.string(stmt, 0)!
       return Playlist(id: id, name: self.string(stmt, 1)!, description: self.string(stmt, 2),
                       created: self.date(self.string(stmt, 3)) ?? .distantPast,
                       modified: self.date(self.string(stmt, 4)) ?? .distantPast,
-                      tracks: try self.trackIdsForPlaylist(playlistId: id))
+                      tracks: members[id] ?? [])
     }
   }
 

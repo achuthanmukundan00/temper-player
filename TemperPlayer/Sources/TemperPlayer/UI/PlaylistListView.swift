@@ -84,7 +84,7 @@ struct PlaylistListView: View {
                 playlistDetail(layout: FileTableLayout(width: geometry.size.width, uiScale: uiScale))
             }
         }
-        .font(.system(size: 10 * uiScale, design: .monospaced))
+        .font(.system(size: 12.5 * uiScale))
         .onAppear {
             if selectedPlaylistId == nil {
                 selectedPlaylistId = library.playlists.first?.id
@@ -126,14 +126,14 @@ struct PlaylistListView: View {
     private var playlistSidebar: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("SETS")
-                    .font(.system(size: 8 * uiScale, weight: .medium, design: .monospaced))
-                    .foregroundColor(Color(white: 0.32))
+                Text("PLAYLISTS")
+                    .font(.system(size: 10.5 * uiScale, weight: .medium))
+                    .foregroundColor(Theme.tertiary)
                     .tracking(1.2)
                 Spacer()
                 Button("+", action: beginCreatingPlaylist)
                     .buttonStyle(.plain)
-                    .foregroundColor(Color(white: 0.65))
+                    .foregroundColor(Theme.secondary)
                     .accessibilityLabel("Create playlist")
                     .help("Create playlist")
             }
@@ -156,11 +156,11 @@ struct PlaylistListView: View {
                         Button("Cancel", action: cancelCreatingPlaylist)
                         Spacer()
                         Button("Create", action: createPlaylist)
-                            .foregroundColor(Color(red: 0.45, green: 0.8, blue: 0.52))
+                            .foregroundColor(Theme.accent)
                             .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     .buttonStyle(.plain)
-                    .foregroundColor(Color(white: 0.65))
+                    .foregroundColor(Theme.secondary)
 
                     if let creationError {
                         Text(creationError)
@@ -198,7 +198,7 @@ struct PlaylistListView: View {
                         statusMessage = nil
                     }
                     .buttonStyle(.plain)
-                    .foregroundColor(Color(white: 0.55))
+                    .foregroundColor(Theme.secondary)
                 }
                 .padding(10 * uiScale)
                 .background(Color(white: 0.045))
@@ -217,9 +217,9 @@ struct PlaylistListView: View {
                 } else if filteredTracks.isEmpty {
                     VStack(spacing: 12 * uiScale) {
                         Text("No matching tracks")
-                            .foregroundColor(Color(white: 0.75))
+                            .foregroundColor(Theme.text)
                         Text("No tracks in “\(playlist.name)” match “\(searchQuery)”.")
-                            .foregroundColor(Color(white: 0.45))
+                            .foregroundColor(Theme.tertiary)
                             .multilineTextAlignment(.center)
                         Button("Clear Search") { searchText = "" }
                             .buttonStyle(.plain)
@@ -233,9 +233,9 @@ struct PlaylistListView: View {
             } else {
                 VStack(spacing: 12 * uiScale) {
                     Text("Create your first playlist")
-                        .foregroundColor(Color(white: 0.75))
+                        .foregroundColor(Theme.text)
                     Text("Group tracks into listening sets. Create a playlist, then select tracks in Library and choose Add to Playlist.")
-                        .foregroundColor(Color(white: 0.45))
+                        .foregroundColor(Theme.tertiary)
                         .multilineTextAlignment(.center)
                     Button("Create Playlist", action: beginCreatingPlaylist)
                         .buttonStyle(.plain)
@@ -252,9 +252,9 @@ struct PlaylistListView: View {
     private func emptyState(title: String, message: String) -> some View {
         VStack(spacing: 12 * uiScale) {
             Text(title)
-                .foregroundColor(Color(white: 0.75))
+                .foregroundColor(Theme.text)
             Text(message)
-                .foregroundColor(Color(white: 0.45))
+                .foregroundColor(Theme.tertiary)
                 .multilineTextAlignment(.center)
         }
         .padding(24 * uiScale)
@@ -283,15 +283,15 @@ struct PlaylistListView: View {
         let isSelected = selectedPlaylist?.id == playlist.id
         return HStack(spacing: 8 * uiScale) {
             Text("#")
-                .foregroundColor(isSelected ? .white : Color(white: 0.28))
+                .foregroundColor(isSelected ? .white : Theme.tertiary)
                 .frame(width: 12 * uiScale)
             VStack(alignment: .leading, spacing: 1 * uiScale) {
                 Text(playlist.name)
-                    .foregroundColor(isSelected ? .white : Color(white: 0.72))
+                    .foregroundColor(isSelected ? .white : Theme.text)
                     .lineLimit(1)
                 Text("\(playlist.tracks.count) tracks")
-                    .font(.system(size: 8 * uiScale, design: .monospaced))
-                    .foregroundColor(Color(white: 0.38))
+                    .font(.system(size: 10.5 * uiScale))
+                    .foregroundColor(Theme.tertiary)
             }
             Spacer()
         }
@@ -317,7 +317,7 @@ struct PlaylistListView: View {
                 if isRenaming {
                     TextField("Playlist name", text: $editingName)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 13 * uiScale, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 16 * uiScale, weight: .semibold))
                         .foregroundColor(.white)
                         .frame(minWidth: 0, maxWidth: .infinity)
                         .focused($focusedNameField, equals: .rename)
@@ -327,7 +327,7 @@ struct PlaylistListView: View {
                     if !compact { renameButtons(for: playlist) }
                 } else {
                     Text(playlist.name)
-                        .font(.system(size: 13 * uiScale, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 16 * uiScale, weight: .semibold))
                         .foregroundColor(.white)
                         .lineLimit(1)
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -354,14 +354,14 @@ struct PlaylistListView: View {
 
             HStack(spacing: 12 * uiScale) {
                 Text("\(tracks.count) tracks / \(formatDuration(totalDuration(tracks)))")
-                    .foregroundColor(Color(white: 0.45))
+                    .foregroundColor(Theme.tertiary)
                     .lineLimit(1)
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 if !compact {
                     Button("PLAY") { playPlaylist(playlist) }
                         .foregroundColor(.white)
                     Button("QUEUE") { playback.enqueue(tracks) }
-                        .foregroundColor(Color(white: 0.65))
+                        .foregroundColor(Theme.secondary)
                 }
             }
             .buttonStyle(.plain)
@@ -370,7 +370,7 @@ struct PlaylistListView: View {
             if !searchQuery.isEmpty {
                 HStack(spacing: 8 * uiScale) {
                     Text(compact ? "\(filteredTracks.count) shown · Reorder paused" : "\(filteredTracks.count) shown · Clear search to reorder tracks")
-                        .foregroundColor(Color(white: 0.45))
+                        .foregroundColor(Theme.tertiary)
                         .lineLimit(1)
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     Button {
@@ -383,11 +383,11 @@ struct PlaylistListView: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .foregroundColor(Color(white: 0.65))
+                    .foregroundColor(Theme.secondary)
                     .accessibilityLabel("Clear playlist search")
                     .help("Clear search to reorder tracks")
                 }
-                .font(.system(size: 8 * uiScale, design: .monospaced))
+                .font(.system(size: 10.5 * uiScale))
             }
         }
         .padding(.horizontal, layout.horizontalPadding)
@@ -400,7 +400,7 @@ struct PlaylistListView: View {
     private func renameButtons(for playlist: Playlist) -> some View {
         Button("Cancel", action: cancelRename)
             .buttonStyle(.plain)
-            .foregroundColor(Color(white: 0.6))
+            .foregroundColor(Theme.secondary)
             .fixedSize()
         Button("Save") { savePlaylistName(playlist) }
             .buttonStyle(.plain)
@@ -420,7 +420,7 @@ struct PlaylistListView: View {
                 Text("ACTIONS")
             }
         }
-        .foregroundColor(Color(white: 0.65))
+        .foregroundColor(Theme.secondary)
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
@@ -448,13 +448,13 @@ struct PlaylistListView: View {
         return HStack(spacing: 12 * uiScale) {
             if selected.isEmpty {
                 Text(compact ? "⌘/⇧-click to select tracks" : "⌘-click to select tracks · ⇧-click to select a range")
-                    .foregroundColor(Color(white: 0.4))
+                    .foregroundColor(Theme.tertiary)
                     .lineLimit(1)
                     .help("Command-click to toggle selection; Shift-click to select a range")
                 Spacer(minLength: 0)
             } else {
                 Text("\(selected.count) SELECTED")
-                    .foregroundColor(Color(white: 0.6))
+                    .foregroundColor(Theme.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if !compact {
@@ -491,8 +491,8 @@ struct PlaylistListView: View {
             }
         }
         .buttonStyle(.plain)
-        .font(.system(size: 8 * uiScale, weight: .medium, design: .monospaced))
-        .foregroundColor(Color(white: 0.7))
+        .font(.system(size: 10.5 * uiScale, weight: .medium))
+        .foregroundColor(Theme.text)
         .padding(.horizontal, layout.horizontalPadding)
         .padding(.vertical, 7 * uiScale)
         .background(Color(white: 0.035))
@@ -504,24 +504,24 @@ struct PlaylistListView: View {
         let actionTracks = isSelected ? selectedPlaylistTracks : [track]
         return HStack(spacing: layout.spacing) {
             Text(isPlaying ? "\u{25B6}" : String(format: "%02d", index + 1))
-                .foregroundColor(isPlaying ? .white : Color(white: 0.34))
+                .foregroundColor(isPlaying ? .white : Theme.tertiary)
                 .frame(width: 28 * uiScale, alignment: .trailing)
 
             Text(track.displayTitle)
-                .foregroundColor(isPlaying ? .white : Color(white: 0.76))
+                .foregroundColor(isPlaying ? .white : Theme.text)
                 .lineLimit(1)
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(1)
 
             if layout.showArtist {
                 Text(track.artist ?? "Unknown Artist")
-                    .foregroundColor(Color(white: 0.5))
+                    .foregroundColor(Theme.secondary)
                     .lineLimit(1)
                     .frame(width: layout.artistWidth, alignment: .leading)
             }
 
             Text(track.formattedDuration)
-                .foregroundColor(Color(white: 0.34))
+                .foregroundColor(Theme.tertiary)
                 .lineLimit(1)
                 .frame(width: layout.durationWidth, alignment: .trailing)
         }
@@ -619,8 +619,8 @@ struct PlaylistListView: View {
     }
 
     private func rowBackground(isPlaying: Bool, isSelected: Bool, index: Int) -> Color {
-        if isSelected { return Color(red: 0.13, green: 0.13, blue: 0.18) }
-        if isPlaying { return Color(red: 0.11, green: 0.13, blue: 0.12) }
+        if isSelected { return Theme.selection }
+        if isPlaying { return Theme.playing }
         return index.isMultiple(of: 2) ? Color(white: 0.035) : Color(white: 0.048)
     }
 
@@ -748,8 +748,8 @@ private struct PlaylistTrackHeader: View {
             Text("TIME").frame(width: layout.durationWidth, alignment: .trailing)
         }
         .lineLimit(1)
-        .font(.system(size: 8 * layout.uiScale, weight: .medium, design: .monospaced))
-        .foregroundColor(Color(white: 0.32))
+        .font(.system(size: 10.5 * layout.uiScale, weight: .medium))
+        .foregroundColor(Theme.tertiary)
         .padding(.horizontal, layout.horizontalPadding)
         .padding(.vertical, 5 * layout.uiScale)
         .background(Color(white: 0.025))

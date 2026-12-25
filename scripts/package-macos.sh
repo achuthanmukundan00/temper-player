@@ -35,7 +35,6 @@ cp "$bin/TemperPlayer" "$app/Contents/MacOS/TemperPlayer"
 cp "$root/zig-core/zig-out/lib/libtemperplayer.dylib" "$app/Contents/Frameworks/"
 cp "$root/packaging/Info.plist" "$app/Contents/Info.plist"
 cp "$root/TemperPlayer/Resources/TemperPlayer.icns" "$app/Contents/Resources/"
-cp "$root/packaging/THIRD-PARTY-NOTICES.txt" "$app/Contents/Resources/"
 
 # A distributable bundle must not depend on the source checkout.
 exe="$app/Contents/MacOS/TemperPlayer"
@@ -45,6 +44,8 @@ while IFS= read -r rpath; do
         /*) install_name_tool -delete_rpath "$rpath" "$exe" ;;
     esac
 done < <(otool -l "$exe" | awk '/cmd LC_RPATH/{getline; getline; sub(/^[[:space:]]*path /, ""); sub(/ \(offset [0-9]+\)$/, ""); print}')
+# Debug symbols carry the paths of the machine that built them.
+strip -S -x "$exe" "$app/Contents/Frameworks/libtemperplayer.dylib"
 install_name_tool -id '@rpath/libtemperplayer.dylib' "$app/Contents/Frameworks/libtemperplayer.dylib"
 codesign --force --sign - "$app/Contents/Frameworks/libtemperplayer.dylib"
 codesign --force --sign - "$app"
