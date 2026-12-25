@@ -1,152 +1,250 @@
+//! C interface. Declarations and documentation are in temperplayer.h.
+
 const std = @import("std");
-const decoder_mod = @import("decoder.zig");
-const Decoder = decoder_mod.Decoder;
-const metadata_mod = @import("metadata.zig");
-const mastering_mod = @import("mastering.zig");
-const pitch_mod = @import("pitch.zig");
+const Stream = @import("stream.zig").Stream;
+const meters_mod = @import("meters.zig");
+const Meters = meters_mod.Meters;
+const Scan = @import("scan.zig").Scan;
+const Report = @import("scan.zig").Report;
+const spectrogram = @import("spectrogram.zig");
+const spectrum = @import("spectrum.zig");
 
-var gpa_instance: std.heap.DebugAllocator(.{ .thread_safe = true }) = .{};
+const allocator = std.heap.smp_allocator;
 
-pub const SampleFormat = extern struct {
-    sample_rate: i32,
-    channels: i32,
-    bit_depth: i32,
-    duration_seconds: f64,
+fn size(n: i32) usize {
+    return @intCast(@max(0, n));
+}
+
+// MARK: Stream
+
+export fn tp_stream_create(sample_rate: f64) ?*Stream {
+    if (!(sample_rate >= 8000 and sample_rate <= 768000)) return null;
+    return Stream.create(allocator, sample_rate) catch null;
+}
+
+export fn tp_stream_destroy(s: *Stream) void {
+    s.destroy();
+}
+
+/// The shifter looks half a long window back from the first sample it renders.
+export fn tp_stream_preroll(s: *const Stream) i32 {
+    return @intCast(s.deck.shifter.long.window.len);
+}
+
+export fn tp_stream_cue(s: *Stream, preroll: i32) void {
+    s.cue(size(preroll));
+}
+
+export fn tp_stream_room(s: *const Stream) i32 {
+    return @intCast(s.deck.room());
+}
+
+export fn tp_stream_append(s: *Stream, left: [*]const f32, right: [*]const f32, count: i32) i32 {
+    return @intCast(s.deck.append(left[0..size(count)], right[0..size(count)]));
+}
+
+export fn tp_stream_end_input(s: *Stream) void {
+    s.deck.ended = true;
+}
+
+export fn tp_stream_appended(s: *const Stream) i64 {
+    return s.deck.source.end;
+}
+
+export fn tp_stream_origin(s: *const Stream, origin: *i64) bool {
+    origin.* = s.offset;
+    return !s.cued;
+}
+
+export fn tp_stream_pump(s: *Stream, ahead: i32) bool {
+    return s.pump(size(ahead));
+}
+
+export fn tp_stream_set_cents(s: *Stream, cents: f64) void {
+    s.setCents(cents);
+}
+
+export fn tp_stream_set_playing(s: *Stream, playing: bool) void {
+    s.setPlaying(playing);
+}
+
+export fn tp_stream_detach(s: *Stream) void {
+    s.detach();
+}
+
+export fn tp_stream_set_volume(s: *Stream, gain: f32) void {
+    s.volume.store(if (gain >= 0 and gain <= 16) gain else 0, .monotonic);
+}
+
+export fn tp_stream_set_mono(s: *Stream, mono: bool) void {
+    s.mono.store(mono, .monotonic);
+}
+
+export fn tp_stream_read_index(s: *const Stream) i64 {
+    return s.read.load(.acquire);
+}
+
+export fn tp_stream_finished(s: *const Stream) bool {
+    return s.read.load(.acquire) >= s.finish.load(.acquire);
+}
+
+export fn tp_stream_idle(s: *const Stream) bool {
+    return s.idle.load(.acquire);
+}
+
+export fn tp_stream_callbacks(s: *const Stream) u32 {
+    return s.callbacks.load(.monotonic);
+}
+
+export fn tp_stream_underruns(s: *const Stream) u32 {
+    return s.underruns.load(.monotonic);
+}
+
+export fn tp_stream_take_lowest_gain(s: *Stream) f32 {
+    return s.takeLowestGain();
+}
+
+export fn tp_stream_position_at(s: *const Stream, seconds: f64) f64 {
+    return s.positionAt(seconds);
+}
+
+// MARK: Device callback
+
+const TimeStamp = extern struct {
+    sample_time: f64,
+    host_time: u64,
+    rate_scalar: f64,
+    word_clock_time: u64,
+    smpte: [24]u8,
+    flags: u32,
+    reserved: u32,
 };
 
-pub const MasteringInfo = extern struct {
-    lufs: f64,
-    true_peak_db: f64,
-    peak_db: f64,
-    dynamic_range_db: f64,
-    phase_correlation: f64,
-    dc_offset_pct: f64,
-    phase_ok: i32,
+const BufferList = extern struct {
+    count: u32,
+    buffers: [2]extern struct { channels: u32, bytes: u32, data: ?[*]f32 },
 };
 
-export fn decode_open(path: [*:0]const u8) ?*anyopaque {
-    const path_slice: [:0]const u8 = std.mem.sliceTo(path, 0);
-    const allocator = gpa_instance.allocator();
-    const decoder = allocator.create(Decoder) catch return null;
-    decoder.* = Decoder.open(allocator, path_slice) catch {
-        allocator.destroy(decoder);
-        return null;
-    };
-    return @ptrCast(decoder);
-}
+const Timebase = extern struct { numer: u32, denom: u32 };
+extern "c" fn mach_timebase_info(info: *Timebase) c_int;
+extern "c" fn mach_absolute_time() u64;
 
-export fn decode_read_frames(h: *anyopaque, buf: [*]f32, frame_count: i32) i32 {
-    if (frame_count <= 0) return 0;
-    const decoder: *Decoder = @ptrCast(@alignCast(h));
-    return decoder.readFrames(buf[0..@as(usize, @intCast(frame_count)) * @as(usize, @intCast(decoder.channels))], frame_count);
-}
-
-export fn decode_seek(h: *anyopaque, pcm_frame: i64) i32 {
-    const decoder: *Decoder = @ptrCast(@alignCast(h));
-    return if (decoder.seek(pcm_frame)) 0 else -1;
-}
-
-export fn decode_close(h: *anyopaque) void {
-    const allocator = gpa_instance.allocator();
-    const decoder: *Decoder = @ptrCast(@alignCast(h));
-    decoder.close();
-    decoder.* = undefined;
-    allocator.destroy(decoder);
-}
-
-export fn decode_get_info(h: *anyopaque) SampleFormat {
-    const decoder: *Decoder = @ptrCast(@alignCast(h));
-    return .{
-        .sample_rate = decoder.sample_rate,
-        .channels = decoder.channels,
-        .bit_depth = decoder.bit_depth,
-        .duration_seconds = if (decoder.sample_rate > 0)
-            @as(f64, @floatFromInt(decoder.total_pcm_frames)) / @as(f64, @floatFromInt(decoder.sample_rate))
-        else
-            0.0,
-    };
-}
-
-export fn pitch_create(sample_rate: f32, channels: i32) ?*anyopaque {
-    const allocator = gpa_instance.allocator();
-    const shifter = allocator.create(pitch_mod.PitchShifter) catch return null;
-    shifter.init(sample_rate, @intCast(@max(1, channels)));
-    return @ptrCast(shifter);
-}
-
-export fn pitch_destroy(h: *anyopaque) void {
-    const allocator = gpa_instance.allocator();
-    const shifter: *pitch_mod.PitchShifter = @ptrCast(@alignCast(h));
-    shifter.* = undefined;
-    allocator.destroy(shifter);
-}
-
-export fn pitch_set_cents(h: *anyopaque, cents: f32) void {
-    const shifter: *pitch_mod.PitchShifter = @ptrCast(@alignCast(h));
-    shifter.setCents(cents);
-}
-
-export fn pitch_reset(h: *anyopaque) void {
-    const shifter: *pitch_mod.PitchShifter = @ptrCast(@alignCast(h));
-    shifter.reset();
-}
-
-export fn pitch_latency_frames(h: *anyopaque) i32 {
-    const shifter: *pitch_mod.PitchShifter = @ptrCast(@alignCast(h));
-    return @intCast(shifter.latencyFrames());
-}
-
-export fn pitch_process(
-    h: *anyopaque,
-    in_l: ?[*]const f32,
-    in_r: ?[*]const f32,
-    in_frames: i32,
-    out_l: ?[*]f32,
-    out_r: ?[*]f32,
-    out_cap: i32,
+export fn tp_stream_render(
+    context: *anyopaque,
+    flags: *u32,
+    time: *const TimeStamp,
+    bus: u32,
+    frames: u32,
+    list: ?*BufferList,
 ) i32 {
-    const shifter: *pitch_mod.PitchShifter = @ptrCast(@alignCast(h));
-    const n: usize = if (in_frames > 0) @intCast(in_frames) else 0;
-    const cap: usize = if (out_cap > 0) @intCast(out_cap) else 0;
-    return @intCast(shifter.process(in_l, in_r, n, out_l, out_r, cap));
+    _ = bus;
+    const s: *Stream = @ptrCast(@alignCast(context));
+    const buffers = list orelse return -50;
+    if (buffers.count != 2) return -50;
+    const left = (buffers.buffers[0].data orelse return -50)[0..frames];
+    const right = (buffers.buffers[1].data orelse return -50)[0..frames];
+    const valid = time.flags & 2 != 0;
+    var base: Timebase = undefined;
+    _ = mach_timebase_info(&base);
+    const ticks: f64 = @floatFromInt(if (valid) time.host_time else mach_absolute_time());
+    const seconds = ticks * @as(f64, @floatFromInt(base.numer)) / @as(f64, @floatFromInt(base.denom)) * 1e-9;
+    if (!s.callback(left, right, seconds)) flags.* |= 1 << 4; // output is silence
+    return 0;
 }
 
-export fn pitch_flush(h: *anyopaque, out_l: ?[*]f32, out_r: ?[*]f32, out_cap: i32) i32 {
-    const shifter: *pitch_mod.PitchShifter = @ptrCast(@alignCast(h));
-    const cap: usize = if (out_cap > 0) @intCast(out_cap) else 0;
-    return @intCast(shifter.flush(out_l, out_r, cap));
+// MARK: Meters
+
+export fn tp_meters_create(sample_rate: f64) ?*Meters {
+    return Meters.create(allocator, sample_rate) catch null;
 }
 
-export fn metadata_read(path: [*:0]const u8) ?[*:0]u8 {
-    const allocator = gpa_instance.allocator();
-    const path_slice: [:0]const u8 = std.mem.sliceTo(path, 0);
-    const meta = metadata_mod.readMetadata(path_slice, allocator) catch return null;
-    var aw: std.Io.Writer.Allocating = .init(allocator);
-    defer aw.deinit();
-    std.json.Stringify.value(meta, .{}, &aw.writer) catch return null;
-    const result = aw.toOwnedSliceSentinel(0) catch return null;
-    return result.ptr;
+export fn tp_meters_destroy(m: *Meters) void {
+    m.destroy();
 }
 
-export fn metadata_free(ptr: [*:0]u8) void {
-    const allocator = gpa_instance.allocator();
-    allocator.free(std.mem.sliceTo(ptr, 0));
+export fn tp_meters_inherit(m: *Meters, other: *const Meters) void {
+    m.inherit(other);
 }
 
-export fn decode_get_mastering(path: [*:0]const u8) MasteringInfo {
-    const path_slice: [:0]const u8 = std.mem.sliceTo(path, 0);
-    const m = mastering_mod.analyze(path_slice) catch return .{
-        .lufs = 0, .true_peak_db = 0, .peak_db = 0,
-        .dynamic_range_db = 0, .phase_correlation = 0,
-        .dc_offset_pct = 0, .phase_ok = 0,
-    };
-    return .{
-        .lufs = m.lufs,
-        .true_peak_db = m.true_peak_db,
-        .peak_db = m.peak_db,
-        .dynamic_range_db = m.dynamic_range_db,
-        .phase_correlation = m.phase_correlation,
-        .dc_offset_pct = m.dc_offset_pct,
-        .phase_ok = m.phase_ok,
-    };
+export fn tp_meters_advance(m: *Meters, s: *const Stream, position: i64, program: i64) void {
+    m.advance(s, position, program);
+}
+
+export fn tp_meters_levels(m: *Meters, elapsed: f32, out: *meters_mod.Levels) void {
+    out.* = m.levels(elapsed);
+}
+
+export fn tp_meters_column_len(m: *const Meters) i32 {
+    return @intCast(m.column_len);
+}
+
+export fn tp_meters_newest_column(m: *const Meters) i64 {
+    return m.newestColumn();
+}
+
+export fn tp_meters_column(m: *const Meters, index: i64, out: *meters_mod.Column) void {
+    const kept = index >= 0 and index <= m.newestColumn() and index > m.newestColumn() - meters_mod.history;
+    out.* = if (kept) m.columns[@intCast(@mod(index, meters_mod.history))] else .{};
+}
+
+export fn tp_meters_spectrum(
+    m: *Meters,
+    s: *const Stream,
+    position: i64,
+    options: *const spectrum.Options,
+    elapsed: f32,
+    curve: [*]f32,
+    held: [*]f32,
+    width: i32,
+    loudest: *spectrum.Tone,
+) bool {
+    const n = size(width);
+    if (n < 2) return false;
+    m.spectrum.update(s, position, options.*, n, if (elapsed < 0) null else elapsed) catch return false;
+    @memcpy(curve[0..n], m.spectrum.curve.items);
+    @memcpy(held[0..n], m.spectrum.held.items);
+    loudest.* = m.spectrum.loudest;
+    return true;
+}
+
+export fn tp_meters_spectrogram(m: *Meters, s: *const Stream, position: i64, classic: bool) i64 {
+    m.spectrogram.update(s, position, if (classic) .classic else .sharp);
+    return m.spectrogram.newest;
+}
+
+export fn tp_meters_spectrogram_column(m: *Meters, index: i64, out: [*]f16) void {
+    @memcpy(out[0..spectrogram.rows], m.spectrogram.column(index));
+}
+
+export fn tp_meters_scope(m: *Meters, s: *const Stream, position: i64, out: [*]f32, count: i32, hz: *f64) f64 {
+    m.scope.trace(s, position, out[0..size(count)]);
+    hz.* = m.scope.hz;
+    return m.scope.seconds;
+}
+
+export fn tp_meters_stereo(m: *const Meters, out: [*][2 * meters_mod.bands]f32, count: i32) void {
+    m.stereo(out[0..size(count)]);
+}
+
+// MARK: File scan
+
+export fn tp_scan_create(sample_rate: f64, total: i64, columns: i32) ?*Scan {
+    if (!(sample_rate >= 1000 and sample_rate <= 768000) or columns < 1) return null;
+    return Scan.create(allocator, sample_rate, @intCast(@max(0, total)), size(columns)) catch null;
+}
+
+export fn tp_scan_destroy(scan: *Scan) void {
+    scan.destroy();
+}
+
+export fn tp_scan_push(scan: *Scan, left: [*]const f32, right: [*]const f32, count: i32) void {
+    scan.push(left[0..size(count)], right[0..size(count)]);
+}
+
+export fn tp_scan_report(scan: *const Scan, out: *Report) void {
+    out.* = scan.report();
+}
+
+export fn tp_scan_column(scan: *const Scan, index: i32, out: *meters_mod.Column) void {
+    out.* = if (size(index) < scan.columns.len) scan.column(size(index)) else .{};
 }

@@ -270,7 +270,7 @@ fn decibels(x: f32) f32 {
 }
 
 /// Splits stereo into three bands with 24 dB per octave slopes.
-const Crossover = struct {
+pub const Crossover = struct {
     const V = @Vector(2, f64);
 
     low: [2]Section,
@@ -278,7 +278,7 @@ const Crossover = struct {
     middle: [2]Section,
     high: [2]Section,
 
-    fn init(sample_rate: f64) Crossover {
+    pub fn init(sample_rate: f64) Crossover {
         return .{
             .low = @splat(.butterworth(low_split_hz / sample_rate, false)),
             .above_low = @splat(.butterworth(low_split_hz / sample_rate, true)),
@@ -287,7 +287,7 @@ const Crossover = struct {
         };
     }
 
-    fn split(self: *Crossover, x: V) [bands]V {
+    pub fn split(self: *Crossover, x: V) [bands]V {
         const rest = self.above_low[1].step(self.above_low[0].step(x));
         return .{
             self.low[1].step(self.low[0].step(x)),
@@ -383,10 +383,15 @@ test "levels and correlation" {
         try testing.expectApproxEqAbs(@as(f32, -9.03), l.rms[1], 0.05);
         try testing.expectApproxEqAbs(case.correlation, l.correlation[case.group], 0.001);
         try testing.expectApproxEqAbs(case.correlation, l.correlation[bands], 0.001);
-        // Its own band carries it.
-        const c = m.columns[@intCast(m.newestColumn())];
-        try testing.expectApproxEqAbs(@as(f32, 0.3535), c.band[case.group], 0.02);
-        try testing.expect(c.band[(case.group + 1) % bands] < 0.05);
+        // Its own band carries it. A column is shorter than a bass cycle, so
+        // average over 50 ms, which is whole cycles of every test tone.
+        var energy: [bands]f64 = @splat(0);
+        for (0..10) |back| {
+            const c = m.columns[@intCast(m.newestColumn() - @as(i64, @intCast(back)))];
+            for (&energy, c.band) |*e, b| e.* += @as(f64, b) * b / 10;
+        }
+        try testing.expectApproxEqAbs(@as(f64, 0.125), energy[case.group], 0.006);
+        try testing.expect(energy[(case.group + 1) % bands] < 0.0025);
     }
 }
 

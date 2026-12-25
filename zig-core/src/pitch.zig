@@ -694,9 +694,10 @@ fn joinBands(a: std.mem.Allocator, long: *Band, short: *Band, cutoff: f64, reach
         const sinc = if (i == 0) 2 * cutoff else @sin(2 * std.math.pi * cutoff * x) / (std.math.pi * x);
         h.* = sinc * kaiser(x / @as(f64, @floatFromInt(reach + 1)), 7.0);
     }
+    const long_table = try cosineTable(a, long.fft.n);
     var lowest: usize = 0;
     for (0..long.mask.len) |k| {
-        const share = cosineSum(response, k, long.fft.n);
+        const share = cosineSum(response, k, long_table);
         long.mask[k] = @floatCast(share);
         if (@abs(share) > 1e-5) lowest = k;
     }
@@ -707,10 +708,11 @@ fn joinBands(a: std.mem.Allocator, long: *Band, short: *Band, cutoff: f64, reach
     for (compensated, response, 0..) |*c, h, lag| {
         c.* = h * autocorrelation(long.window, lag) / autocorrelation(short.window, lag);
     }
+    const short_table = try cosineTable(a, short.fft.n);
     short.low = short.mask.len;
     short.joint = 0;
     for (0..short.mask.len) |k| {
-        const share = cosineSum(compensated, k, short.fft.n);
+        const share = cosineSum(compensated, k, short_table);
         short.mask[k] = @floatCast(1 - share);
         if (@abs(1 - share) > 1e-5) short.low = @min(short.low, k);
         if (@abs(share) > 1e-3) short.joint = k + 1;
@@ -719,11 +721,20 @@ fn joinBands(a: std.mem.Allocator, long: *Band, short: *Band, cutoff: f64, reach
     @memset(short.mask[0..short.low], 0);
 }
 
-fn cosineSum(half_response: []const f64, bin: usize, n: usize) f64 {
+/// One cycle of a cosine in `n` steps. Computing each value on the spot instead
+/// would take a noticeable part of a second.
+fn cosineTable(a: std.mem.Allocator, n: usize) ![]f64 {
+    const table = try a.alloc(f64, n);
+    for (table, 0..) |*c, i| c.* = @cos(2.0 * std.math.pi * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n)));
+    return table;
+}
+
+fn cosineSum(half_response: []const f64, bin: usize, table: []const f64) f64 {
     var sum = half_response[0];
-    for (half_response[1..], 1..) |h, i| {
-        const angle = 2.0 * std.math.pi * @as(f64, @floatFromInt((i * bin) % n)) / @as(f64, @floatFromInt(n));
-        sum += 2 * h * @cos(angle);
+    var at: usize = 0;
+    for (half_response[1..]) |h| {
+        at = (at + bin) & (table.len - 1);
+        sum += 2 * h * table[at];
     }
     return sum;
 }

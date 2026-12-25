@@ -197,7 +197,8 @@ const testing = std.testing;
 
 fn sineStream(rate: f64, hz: f64, amplitude: f64, right: f32) !*Stream {
     const stream = try Stream.create(testing.allocator, rate);
-    for (stream.left, stream.right, 0..) |*l, *r, i| {
+    // The tests look around sample 60000, at most a 32768 sample window.
+    for (stream.left[40000..80000], stream.right[40000..80000], 40000..) |*l, *r, i| {
         l.* = @floatCast(amplitude * @sin(2 * std.math.pi * hz * @as(f64, @floatFromInt(i)) / rate));
         r.* = right * l.*;
     }

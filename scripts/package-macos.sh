@@ -35,7 +35,6 @@ cp "$bin/TemperPlayer" "$app/Contents/MacOS/TemperPlayer"
 cp "$root/zig-core/zig-out/lib/libtemperplayer.dylib" "$app/Contents/Frameworks/"
 cp "$root/packaging/Info.plist" "$app/Contents/Info.plist"
 cp "$root/TemperPlayer/Resources/TemperPlayer.icns" "$app/Contents/Resources/"
-cp "$root/packaging/THIRD-PARTY-NOTICES.txt" "$app/Contents/Resources/"
 
 # A distributable bundle must not depend on the source checkout.
 exe="$app/Contents/MacOS/TemperPlayer"
