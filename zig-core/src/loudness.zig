@@ -92,6 +92,15 @@ pub const Loudness = struct {
         self.levels.* = .{};
     }
 
+    /// Continues another meter's measurement of the same program.
+    pub fn inherit(self: *Loudness, other: *const Loudness) void {
+        self.max_momentary = other.max_momentary;
+        self.max_short_term = other.max_short_term;
+        self.peaks.max = other.peaks.max;
+        self.blocks.* = other.blocks.*;
+        self.levels.* = other.levels.*;
+    }
+
     pub fn push(self: *Loudness, left: []const f32, right: []const f32) void {
         self.peaks.push(left, right);
         var at: usize = 0;
@@ -310,8 +319,6 @@ const TruePeak = struct {
 
     /// Since the program began, per channel.
     max: [2]f32 = .{ 0, 0 },
-    /// Since the last `takeRecent`, per channel.
-    recent: [2]f32 = .{ 0, 0 },
 
     fn init(sample_rate: f64) TruePeak {
         // A tone at 0.45 times the sample rate reads at most 0.14 dB low at 8x.
@@ -335,7 +342,6 @@ const TruePeak = struct {
     fn reset(self: *TruePeak) void {
         self.history = @splat(@splat(0));
         self.max = .{ 0, 0 };
-        self.recent = .{ 0, 0 };
     }
 
     fn push(self: *TruePeak, left: []const f32, right: []const f32) void {
@@ -348,7 +354,6 @@ const TruePeak = struct {
                 rest = rest[count..];
             }
             self.max[c] = @max(self.max[c], peak);
-            self.recent[c] = @max(self.recent[c], peak);
         }
     }
 
