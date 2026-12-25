@@ -107,6 +107,11 @@ struct TemperPlayerApp: App {
                     .keyboardShortcut("\\", modifiers: .command)
             }
             CommandGroup(after: .toolbar) {
+                ForEach(Array(Mode.allCases.enumerated()), id: \.element) { index, mode in
+                    Button(mode.title) { libraryActions.mode = mode }
+                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                }
+                Divider()
                 Button("Zoom In") { uiScale = min(2.5, uiScale + 0.1) }
                     .keyboardShortcut("=", modifiers: .command)
                 Button("Zoom Out") { uiScale = max(0.7, uiScale - 0.1) }

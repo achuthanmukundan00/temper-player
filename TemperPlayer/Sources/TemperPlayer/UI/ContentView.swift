@@ -8,7 +8,6 @@ struct ContentView: View {
     @ObservedObject private var importer = ImportService.shared
     @State private var isDropTargeted = false
     @Environment(\.uiScale) var uiScale
-    @State private var activeMode: Mode = .files
     @State private var keyMonitor: Any?
     @State private var hasWorkspace = false
 
@@ -21,10 +20,10 @@ struct ContentView: View {
                 } else {
                     VStack(spacing: 0) {
                         HStack(spacing: 0) {
-                            Sidebar(activeMode: $activeMode, showsLabels: width >= 800)
-                            WorkspaceView(activeMode: $activeMode, availableHeight: geometry.size.height - 110 * uiScale)
-                            if width >= 940, activeMode != .analyze {
-                                InspectorView { activeMode = .tag }
+                            Sidebar(activeMode: $actions.mode, showsLabels: width >= 800)
+                            WorkspaceView(activeMode: $actions.mode, availableHeight: geometry.size.height - 110 * uiScale)
+                            if width >= 940, actions.mode != .analyze {
+                                InspectorView { actions.mode = .tag }
                                     .frame(width: min(270 * uiScale, width * 0.26))
                             }
                         }
@@ -119,15 +118,15 @@ struct ContentView: View {
                   NSApp.modalWindow == nil, event.window?.attachedSheet == nil,
                   !actions.isConfirmingRemoval else { return event }
             let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-            let isBrowsing = hasWorkspace && (activeMode == .files || activeMode == .library || activeMode == .playlists)
+            let isBrowsing = hasWorkspace && (actions.mode == .files || actions.mode == .library || actions.mode == .playlists)
             if modifiers == .command, event.keyCode == 123 { playback.previous(); return nil }
             if modifiers == .command, event.keyCode == 124 { playback.next(); return nil }
-            if isBrowsing, modifiers == .command, event.keyCode == 0, activeMode == .files || activeMode == .library {
+            if isBrowsing, modifiers == .command, event.keyCode == 0, actions.mode == .files || actions.mode == .library {
                 playerState.selectedTrackIds = Set(playerState.visibleTracks.map(\.id))
                 return nil
             }
             if isBrowsing, (modifiers.isEmpty || modifiers == .command), event.keyCode == 51,
-               activeMode == .files || activeMode == .library {
+               actions.mode == .files || actions.mode == .library {
                 actions.requestRemoval(playerState.visibleTracks.filter { playerState.selectedTrackIds.contains($0.id) })
                 return nil
             }
@@ -154,7 +153,7 @@ struct ContentView: View {
             case 36:
                 guard isBrowsing else { return event }
                 if let track = playerState.selectedVisibleTrack {
-                    playback.play(track: track, context: playerState.visibleTracks, title: activeMode == .playlists ? "Playlist" : "Library")
+                    playback.play(track: track, context: playerState.visibleTracks, title: actions.mode == .playlists ? "Playlist" : "Library")
                     return nil
                 }
                 return event

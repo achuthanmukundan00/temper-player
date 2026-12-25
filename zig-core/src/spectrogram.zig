@@ -3,7 +3,8 @@
 //! hits are thin columns instead of the blur a transform normally leaves.
 //!
 //! Low frequencies use a longer window than high ones. Reassigned energy does not
-//! depend on window length, so the two join without a seam.
+//! depend on window length, so the two join without a seam. The low part is
+//! worked out from thinned samples, which costs far less and loses nothing.
 
 const std = @import("std");
 const Fft = @import("fft.zig").Fft;
@@ -25,7 +26,8 @@ pub const Spectrogram = struct {
     arena: std.heap.ArenaAllocator,
     sample_rate: f64,
     column_len: usize,
-    fft: Fft,
+    /// One window over everything, for the classic style.
+    whole: View,
     long: View,
     short: View,
     /// Columns that energy can move away from its frame.
@@ -48,6 +50,11 @@ pub const Spectrogram = struct {
 
     /// One window and the frequencies it is responsible for.
     const View = struct {
+        fft: Fft,
+        /// Every how many samples of the stream it looks at one, and the low-pass
+        /// filter that makes this possible.
+        every: usize,
+        filter: []f32,
         windows: [3][]f32,
         /// Turns squared bins into energy that adds up to a sine's squared amplitude.
         scale: f32,
@@ -62,6 +69,8 @@ pub const Spectrogram = struct {
         const scale: usize = if (sample_rate > 64000) 2 else 1;
         const long_len = 4096 * scale;
         const short_len = 1536 * scale;
+        // 1024 samples at about 12 kHz.
+        const every = 4 * scale;
         const bins = long_len / 2 + 1;
         const reach = (long_len / 2 + column_len - 1) / column_len;
         const open = 2 * reach + 2;
@@ -69,14 +78,14 @@ pub const Spectrogram = struct {
             .arena = undefined,
             .sample_rate = sample_rate,
             .column_len = column_len,
-            .fft = try Fft.init(a, long_len),
-            .long = try makeView(a, long_len, long_len, 0, split_hz),
-            .short = try makeView(a, short_len, long_len, split_hz, 1e9),
+            .whole = try makeView(a, long_len, long_len, 1, 0, 1e9),
+            .long = try makeView(a, long_len / every, long_len / every, every, 0, split_hz),
+            .short = try makeView(a, short_len, long_len / 2, 1, split_hz, 1e9),
             .reach = reach,
             .padded = try a.alloc(f32, long_len),
             .re = undefined,
             .im = undefined,
-            .samples = .{ try a.alloc(f32, long_len), try a.alloc(f32, long_len) },
+            .samples = .{ try a.alloc(f32, long_len + 8 * every), try a.alloc(f32, long_len + 8 * every) },
             .energy = try a.alloc(f32, open * rows),
             .open = open,
             .levels = try a.alloc(f16, history * rows),
@@ -95,7 +104,7 @@ pub const Spectrogram = struct {
         self.arena.deinit();
     }
 
-    fn makeView(a: std.mem.Allocator, len: usize, fft_len: usize, from_hz: f64, to_hz: f64) !View {
+    fn makeView(a: std.mem.Allocator, len: usize, fft_len: usize, every: usize, from_hz: f64, to_hz: f64) !View {
         var windows: [3][]f32 = undefined;
         for (&windows) |*w| w.* = try a.alloc(f32, len);
         var sum: f64 = 0;
@@ -112,7 +121,21 @@ pub const Spectrogram = struct {
         }
         // A sine's bins hold A * sum / 2 at the peak and the energy below in total.
         const scale = 4.0 / (@as(f64, @floatFromInt(fft_len)) * square);
-        return .{ .windows = windows, .scale = @floatCast(scale), .from_hz = from_hz, .to_hz = to_hz };
+        // Passes a sixteenth of the new rate unchanged and stops what would fold onto it.
+        const filter = try a.alloc(f32, if (every > 1) 8 * every else 0);
+        var total: f64 = 0;
+        for (filter, 0..) |*h, i| {
+            const taps: f64 = @floatFromInt(filter.len);
+            const x = @as(f64, @floatFromInt(i)) - taps / 2;
+            const u = x * std.math.pi / @as(f64, @floatFromInt(every));
+            const phase = 2 * std.math.pi * @as(f64, @floatFromInt(i)) / taps;
+            const taper = 0.35875 - 0.48829 * @cos(phase) + 0.14128 * @cos(2 * phase) - 0.01168 * @cos(3 * phase);
+            const value = taper * if (x == 0) 1.0 else @sin(u) / u;
+            h.* = @floatCast(value);
+            total += value;
+        }
+        for (filter) |*h| h.* = @floatCast(h.* / total);
+        return .{ .fft = try Fft.init(a, fft_len), .every = every, .filter = filter, .windows = windows, .scale = @floatCast(scale), .from_hz = from_hz, .to_hz = to_hz };
     }
 
     /// Completes columns up to the one being heard at `position`. Does a bounded
@@ -173,34 +196,57 @@ pub const Spectrogram = struct {
 
     fn reassign(self: *Spectrogram, stream: *const Stream, frame: i64) void {
         const middle = self.center(frame);
-        for ([_]*const View{ &self.long, &self.short }) |view| {
+        for ([_]*View{ &self.long, &self.short }) |view| {
             const len = view.windows[0].len;
-            stream.copy(middle - @as(i64, @intCast(len / 2)), self.samples[0][0..len], self.samples[1][0..len]);
+            const needed = len * view.every + view.filter.len;
+            stream.copy(middle - @as(i64, @intCast(needed / 2)), self.samples[0][0..needed], self.samples[1][0..needed]);
             for (self.samples) |samples| {
-                for (view.windows, self.re, self.im) |w, re, im| self.transform(samples[0..len], w, re, im);
+                if (view.every > 1) thin(samples[0..needed], view.every, view.filter);
+                for (view.windows, self.re, self.im) |w, re, im| self.transform(&view.fft, samples[0..len], w, re, im);
                 self.deposit(view, frame);
             }
         }
     }
 
+    /// Keeps one filtered sample out of `every`, in place at the start.
+    fn thin(samples: []f32, every: usize, filter: []const f32) void {
+        @setFloatMode(.optimized);
+        const lanes = 8;
+        const count = (samples.len - filter.len) / every;
+        for (0..count) |i| {
+            const from = samples[i * every ..][0..filter.len];
+            var sum: @Vector(lanes, f32) = @splat(0);
+            var j: usize = 0;
+            while (j < filter.len) : (j += lanes) {
+                const x: @Vector(lanes, f32) = from[j..][0..lanes].*;
+                const h: @Vector(lanes, f32) = filter[j..][0..lanes].*;
+                sum += x * h;
+            }
+            samples[i] = @reduce(.Add, sum);
+        }
+    }
+
     /// Transforms with phase measured at the middle of the window.
-    fn transform(self: *Spectrogram, samples: []const f32, window: []const f32, re: []f32, im: []f32) void {
+    fn transform(self: *Spectrogram, fft: *Fft, samples: []const f32, window: []const f32, re: []f32, im: []f32) void {
         const half = samples.len / 2;
-        const tail = self.padded.len - half;
-        for (self.padded[0..half], samples[half..], window[half..]) |*p, x, w| p.* = x * w;
-        @memset(self.padded[half..tail], 0);
-        for (self.padded[tail..], samples[0..half], window[0..half]) |*p, x, w| p.* = x * w;
-        self.fft.forward(self.padded, re, im);
+        const padded = self.padded[0..fft.n];
+        const tail = fft.n - half;
+        for (padded[0..half], samples[half..], window[half..]) |*p, x, w| p.* = x * w;
+        @memset(padded[half..tail], 0);
+        for (padded[tail..], samples[0..half], window[0..half]) |*p, x, w| p.* = x * w;
+        fft.forward(padded, re, im);
     }
 
     fn deposit(self: *Spectrogram, view: *const View, frame: i64) void {
-        const hz_per_bin = self.sample_rate / @as(f64, @floatFromInt(self.fft.n));
-        const bins_per_radian: f32 = @floatCast(@as(f64, @floatFromInt(self.fft.n)) / (2 * std.math.pi));
-        const per_column = 1 / @as(f32, @floatFromInt(self.column_len));
+        const n: f64 = @floatFromInt(view.fft.n);
+        const every: f64 = @floatFromInt(view.every);
+        const hz_per_bin = self.sample_rate / every / n;
+        const bins_per_radian: f32 = @floatCast(n / (2 * std.math.pi));
+        const per_column: f32 = @floatCast(every / @as(f64, @floatFromInt(self.column_len)));
         const limit: f32 = @floatFromInt(self.reach);
         // A little past the edges, for energy that moves across.
         const first: usize = @intFromFloat(@max(1, view.from_hz / hz_per_bin - 8));
-        const last: usize = @intFromFloat(@min(@as(f64, @floatFromInt(self.fft.half)), @min(view.to_hz, spectrum.high_hz) / hz_per_bin + 8));
+        const last: usize = @intFromFloat(@min(@as(f64, @floatFromInt(view.fft.half)), @min(view.to_hz, spectrum.high_hz) / hz_per_bin + 8));
         const silent = 1e-13 / view.scale;
         for (first..last) |k| {
             const hr = self.re[0][k];
@@ -227,18 +273,18 @@ pub const Spectrogram = struct {
     }
 
     fn plain(self: *Spectrogram, stream: *const Stream, frame: i64) void {
-        const window = self.long.windows[0];
-        stream.copy(self.center(frame) - @as(i64, @intCast(window.len / 2)), self.samples[0], self.samples[1]);
+        const window = self.whole.windows[0];
+        stream.copy(self.center(frame) - @as(i64, @intCast(window.len / 2)), self.samples[0][0..window.len], self.samples[1][0..window.len]);
         const cells = self.energyOf(frame);
-        const bins_per_hz = @as(f64, @floatFromInt(self.fft.n)) / self.sample_rate;
+        const bins_per_hz = @as(f64, @floatFromInt(self.whole.fft.n)) / self.sample_rate;
         // Bins hold half the amplitude times the window's sum, which is len / 2.
         const scale = 0.5 * 16 / std.math.pow(f32, @floatFromInt(window.len), 2);
         for (self.samples) |samples| {
-            self.transform(samples, window, self.re[0], self.im[0]);
+            self.transform(&self.whole.fft, samples[0..window.len], window, self.re[0], self.im[0]);
             for (cells, 0..) |*cell, r| {
                 const bin = low_hz * @exp2((@as(f64, @floatFromInt(r)) + 0.5) / rows_per_octave) * bins_per_hz;
                 const k: usize = @intFromFloat(bin);
-                if (k + 1 >= self.re[0].len) break;
+                if (k + 1 > self.whole.fft.half) break;
                 const t: f32 = @floatCast(bin - @floor(bin));
                 const a = self.re[0][k] * self.re[0][k] + self.im[0][k] * self.im[0][k];
                 const b = self.re[0][k + 1] * self.re[0][k + 1] + self.im[0][k + 1] * self.im[0][k + 1];

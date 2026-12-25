@@ -3,6 +3,8 @@ import SwiftUI
 /// Shared presentation state so context menus and keyboard commands use the same safeguards.
 @MainActor
 final class LibraryActions: ObservableObject {
+    /// The section of the window that is open.
+    @Published var mode = Mode.files
     @Published var removalTracks: [Track] = []
     @Published var isConfirmingRemoval = false
     @Published var playlistTracks: [Track] = []

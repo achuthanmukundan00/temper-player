@@ -53,6 +53,8 @@ final class AudioEngine: @unchecked Sendable {
     private var next: PlaybackItem?
     /// `next` was already appended, beginning at this many samples after the cue.
     private var joint: Int64?
+    /// Why the last file ended early.
+    private var damage: Error?
     private var inputEnded = false
 
     private var heard: PlaybackItem?
@@ -216,6 +218,7 @@ final class AudioEngine: @unchecked Sendable {
                     self.fail(item, error)
                 case .success(let (reader, start, lead)):
                     self.reader = reader
+                    self.damage = nil
                     self.inputEnded = false
                     self.finishReported = false
                     self.cued = [Segment(item: item, start: 0, time: Double(start) / rate, duration: reader.duration, program: program ?? -1)]
@@ -241,9 +244,11 @@ final class AudioEngine: @unchecked Sendable {
                 case .failure(let error):
                     // Play what was decoded, then report it.
                     Self.logger.error("Reading failed: \(error.localizedDescription)")
-                    let item = (self.cued ?? self.segments).last?.item
                     self.reader = nil
-                    if let item { self.fail(item, error) }
+                    self.damage = error
+                    self.inputEnded = true
+                    tp_stream_end_input(self.stream.pointer)
+                    self.pump()
                 case .success(let buffer?):
                     if let (left, right) = buffer.stereo {
                         _ = tp_stream_append(self.stream.pointer, left, right, Int32(buffer.frameLength))
@@ -379,7 +384,8 @@ final class AudioEngine: @unchecked Sendable {
                 wantsPlaying = false
                 tp_stream_set_playing(stream.pointer, false)
                 publish()
-                send(.finished(segment.item))
+                send(damage.map { .failed(segment.item, $0) } ?? .finished(segment.item))
+                damage = nil
             }
         }
 

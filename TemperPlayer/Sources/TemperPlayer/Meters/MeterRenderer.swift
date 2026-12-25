@@ -107,6 +107,7 @@ final class MeterRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Send
     private let request = OSAllocatedUnfairLock(uncheckedState: Request())
     private let inFlight = DispatchSemaphore(value: 3)
 
+    private let finished = DispatchSemaphore(value: 0)
     private var loop: CFRunLoop?
     private var link: CAMetalDisplayLink?
 
@@ -167,6 +168,7 @@ final class MeterRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Send
     func start() {
         guard loop == nil else { return }
         let ready = DispatchSemaphore(value: 0)
+        let finished = finished
         let thread = Thread { [self] in
             let link = CAMetalDisplayLink(metalLayer: layer)
             link.delegate = self
@@ -177,7 +179,7 @@ final class MeterRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Send
             loop = CFRunLoopGetCurrent()
             ready.signal()
             CFRunLoopRun()
-            link.invalidate()
+            finished.signal()
         }
         thread.name = "com.temperplayer.meters"
         thread.qualityOfService = .userInteractive
@@ -187,6 +189,7 @@ final class MeterRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Send
     }
 
     /// The link keeps its delegate alive, so this has to be called to let go.
+    /// Returns when the thread is done, so that a later start cannot overlap it.
     func stop() {
         guard let loop else { return }
         self.loop = nil
@@ -196,6 +199,7 @@ final class MeterRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Send
             CFRunLoopStop(loop)
         }
         CFRunLoopWakeUp(loop)
+        finished.wait()
     }
 
     func update(_ change: (inout Request) -> Void) {
